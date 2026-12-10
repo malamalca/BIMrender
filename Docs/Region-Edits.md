@@ -22,14 +22,33 @@ Which one is sent, and how the region is enforced, depends on the backend:
 | Backend | Region mechanism | Precision | Sends attachments? |
 |---------|------------------|-----------|--------------------|
 | **Gemini** | visible marker burned into the image + text note | soft / approximate | yes |
+| **Gemini – Nano Banana 3** (`gemini-nano-banana-3`) | binary **mask** (`imageMetadata` `BASE_IMAGE` / `MASK`) | hard, outside strongly preserved | yes |
 | **Flux** | binary **mask** → FLUX.1 Fill endpoint | pixel-exact | no |
 | **Local (SD WebUI)** | binary **mask** → `img2img` inpaint | pixel-exact | no |
 
-Gemini has **no mask input**, so it uses *visual-marker* prompting. Flux and
+Most Gemini models have **no mask input**, so they use *visual-marker* prompting.
+`gemini-nano-banana-3` is the exception: it takes a hard mask (see below). Flux and
 Local accept a real mask, so they do *masked inpainting* — only the marked
 pixels can change, and the model never sees the marker.
 
 ---
+
+## Gemini Nano Banana 3 — hard mask
+
+When the Gemini model is `gemini-nano-banana-3` (`GeminiModelSupportsMask()`),
+`GetProvider` returns `"gemini-mask"` and the page sends the **clean** working
+image plus the mask. `GeminiClient` builds the parts as: base image
+(`imageMetadata.referenceType: "BASE_IMAGE"`), mask (`"MASK"`), attachments
+(untagged), text last. The original capture is not sent for a mask edit.
+
+- Only the white area changes; Google describes the outside as strongly
+  preserved (not guaranteed pixel-identical).
+- **Shadows and reflections outside the mask are not updated** — include them
+  in the region if the edit should affect them.
+- Marking a region on the raw 3D capture changes only that area; the rest
+  stays a 3D render. Render the whole view first, then refine regions.
+- Mask edits are limited to ~2K (≈4.2 MP) base images; the output keeps the
+  base image size.
 
 ## Gemini — visual-marker prompting
 

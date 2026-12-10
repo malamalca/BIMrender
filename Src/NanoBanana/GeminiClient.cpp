@@ -33,6 +33,25 @@ static const char* kDefaultBaseRules =
     "recover textures, edges, and fine details from it to counteract any quality loss in the primary input image. "
     "The output must be at least as sharp and detailed as the best reference image provided.";
 
+// Rules for a hard-mask region edit (GeminiModelSupportsMask models). The
+// image order differs from a full render (base image, mask, then attachments),
+// so the "second image is the original" clause of kDefaultBaseRules must not
+// be sent here.
+static const char* kMaskEditRules =
+    " The second image is a binary mask: change ONLY the white area of the mask and keep everything in the black "
+    "area unchanged. Blend the edit seamlessly into its surroundings with matching perspective, lighting, shadows "
+    "and colour. CRITICAL QUALITY RULES: The result must be a photorealistic architectural image with realistic "
+    "PBR materials and physically accurate lighting. Preserve all geometry exactly — never add, remove, move, or "
+    "distort any architectural element unless the instruction asks for it inside the white area. Maintain maximum "
+    "sharpness and detail; do not introduce blur, noise, grain, or compression artifacts.";
+
+bool GeminiModelSupportsMask (const GS::UniString& model)
+{
+    GS::UniString m = model;
+    m.Trim ();
+    return m == "gemini-nano-banana-3";
+}
+
 
 // ---------------------------------------------------------------------------
 // Turn a raw API error into a short, actionable message where we recognise it.
@@ -212,7 +231,8 @@ static bool ExtractImageData (const GS::UniString& responseJson, std::string& ou
 // ---------------------------------------------------------------------------
 // Helper: split a data URL and append an inlineData JSON fragment to body.
 // ---------------------------------------------------------------------------
-static void AppendInlineData (const GS::UniString& dataUrl, std::string& body)
+static void AppendInlineData (const GS::UniString& dataUrl, std::string& body,
+                              const char* referenceType = nullptr)
 {
     std::string mime, b64;
     if (SplitDataUrl (dataUrl, mime, b64)) {
@@ -227,7 +247,15 @@ static void AppendInlineData (const GS::UniString& dataUrl, std::string& body)
     body += mime;
     body += "\",\"data\":\"";
     body += b64;
-    body += "\"}}";
+    body += "\"}";
+    // Hard-mask editing tags the edit target and the mask on the Part
+    // (Part.imageMetadata.referenceType: "BASE_IMAGE" | "MASK").
+    if (referenceType != nullptr) {
+        body += ",\"imageMetadata\":{\"referenceType\":\"";
+        body += referenceType;
+        body += "\"}";
+    }
+    body += "}";
 }
 
 // ---------------------------------------------------------------------------
@@ -338,6 +366,7 @@ bool RenderImage (const GS::UniString& apiKey,
                   const GS::UniString& originalCapture,
                   const GS::Array<GS::UniString>& refImages,
                   const GS::UniString& promptHistory,
+                  const GS::UniString& maskDataUrl,
                   GS::UniString& outDataUrl,
                   GS::UniString& errMsg)
 {
@@ -354,31 +383,47 @@ bool RenderImage (const GS::UniString& apiKey,
     if (mime.empty ())
         mime = "image/png";
 
-    const bool haveOriginal = !originalCapture.IsEmpty ();
+    const bool useMask = !maskDataUrl.IsEmpty ();
+    if (useMask && !GeminiModelSupportsMask (model)) {
+        errMsg = GS::UniString ("The Gemini model \"") + model +
+                 "\" does not support mask edits. Mark the region again and resend.";
+        return false;
+    }
+    // A mask edit takes the base image + mask only; the original capture would
+    // be a second untagged image and is not needed for a local edit.
+    const bool haveOriginal = !useMask && !originalCapture.IsEmpty ();
 
     // Estimate total body size for reserve.
     GS::USize totalSize = static_cast<GS::USize> (base64Payload.size ());
     if (haveOriginal)
         totalSize += originalCapture.GetLength ();
+    if (useMask)
+        totalSize += maskDataUrl.GetLength ();
     for (UIndex i = 0; i < refImages.GetSize (); ++i)
         totalSize += refImages[i].GetLength ();
 
     // Build combined prompt: user request first, then a note describing the
     // image order, then the quality rules (placed last so the model weights
     // them most heavily). The image order built below is:
-    //   1. the working image            (always)
+    //   1. the working image            (always; tagged BASE_IMAGE when useMask)
     //   2. the original capture         (only when haveOriginal)
+    //      or the region mask           (only when useMask; tagged MASK)
     //   3..n user reference images      (refImages, in order)
     GS::UniString fullPrompt = prompt;
     if (haveOriginal)
         fullPrompt += " The second image is the original high-quality capture — "
                       "use it for detail and texture accuracy.";
-    if (!refImages.IsEmpty ())
-        fullPrompt += GS::UniString::Printf (
-            " %d additional reference image(s) follow, numbered attachment 1 to %d in the order given. "
-            "When the instruction refers to \"attachment N\" (e.g. \"attachment 3\"), it means the Nth of these reference images.",
-            static_cast<int> (refImages.GetSize ()), static_cast<int> (refImages.GetSize ()));
-    fullPrompt += kDefaultBaseRules;
+    if (!refImages.IsEmpty ()) {
+        const int n = static_cast<int> (refImages.GetSize ());
+        fullPrompt += useMask
+            ? GS::UniString::Printf (" %d additional reference image(s) are attached after the mask, "
+                                     "numbered attachment 1 to %d in the order given.", n, n)
+            : GS::UniString::Printf (" %d additional reference image(s) follow, "
+                                     "numbered attachment 1 to %d in the order given.", n, n);
+        fullPrompt += " When the instruction refers to \"attachment N\" (e.g. \"attachment 3\"), "
+                      "it means the Nth of these reference images.";
+    }
+    fullPrompt += useMask ? kMaskEditRules : kDefaultBaseRules;
 
     // A single user turn. Prior instructions (if any) are inlined as context
     // rather than sent as separate turns: the API expects alternating
@@ -393,27 +438,45 @@ bool RenderImage (const GS::UniString& apiKey,
 
     std::string body;
     body.reserve (static_cast<size_t> (totalSize + 2048));
-    body += "{\"contents\":[{\"role\":\"user\",\"parts\":[{\"text\":\"";
-    body += JsonEscape (turnText);
-    body += "\"}";     // close text part
+    body += "{\"contents\":[{\"role\":\"user\",\"parts\":[";
 
-    // Working image first (comma separator before each inlineData).
-    body += ',';
-    AppendInlineData (inputDataUrl, body);
-
-    // Original capture (full-quality source reference) next, when supplied.
-    if (haveOriginal) {
+    if (useMask) {
+        // Hard-mask edit: base image, mask, attachments, then the text last
+        // (the order Google documents for mask editing). With attachments the
+        // base image MUST be tagged, otherwise the API returns HTTP 400.
+        AppendInlineData (inputDataUrl, body, "BASE_IMAGE");
         body += ',';
-        AppendInlineData (originalCapture, body);
-    }
+        AppendInlineData (maskDataUrl, body, "MASK");
+        for (UIndex i = 0; i < refImages.GetSize (); ++i) {
+            body += ',';
+            AppendInlineData (refImages[i], body);
+        }
+        body += ",{\"text\":\"";
+        body += JsonEscape (turnText);
+        body += "\"}]}]}";
+    } else {
+        body += "{\"text\":\"";
+        body += JsonEscape (turnText);
+        body += "\"}";     // close text part
 
-    // User reference images follow.
-    for (UIndex i = 0; i < refImages.GetSize (); ++i) {
+        // Working image first (comma separator before each inlineData).
         body += ',';
-        AppendInlineData (refImages[i], body);
-    }
+        AppendInlineData (inputDataUrl, body);
 
-    body += "]}]}";
+        // Original capture (full-quality source reference) next, when supplied.
+        if (haveOriginal) {
+            body += ',';
+            AppendInlineData (originalCapture, body);
+        }
+
+        // User reference images follow.
+        for (UIndex i = 0; i < refImages.GetSize (); ++i) {
+            body += ',';
+            AppendInlineData (refImages[i], body);
+        }
+
+        body += "]}]}";
+    }
 
     int           status   = 0;
     GS::UniString respBody;

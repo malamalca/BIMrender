@@ -7,6 +7,27 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **The last prompt is kept** in the prompt box: it stays there after a
+  render (selected, so typing replaces it) and is restored when the panel opens
+  again, also after closing the project or Archicad. It is saved while typing
+  and on Send to `<Archicad preferences folder>/BIMrender/lastPrompt.txt`
+  ([LastPrompt.cpp](Src/NanoBanana/LastPrompt.cpp), bridge functions
+  `LoadLastPrompt` / `SaveLastPrompt`), not in the add-on preferences, which
+  are stored in the project.
+- `gemini-nano-banana-3` (Nano Banana 3) and `gemini-nano-banana-2.1`
+  (Nano Banana 2.1) added to the Gemini engine list in the settings dialog
+  ([dlgNanoBananaSettings.grc](RINT/dlgNanoBananaSettings.grc)). The default
+  is now `gemini-nano-banana-3` (`kDefaultModel` in
+  [Settings.cpp](Src/NanoBanana/Settings.cpp)); the list is ordered by price per
+  output image, cheapest first, with the default on top. Users who saved a
+  model before keep their choice.
+- **Hard-mask region edits on Nano Banana 3.** With `gemini-nano-banana-3`
+  selected, a marked region is sent as the clean working image plus a binary
+  mask (`imageMetadata.referenceType` `BASE_IMAGE` / `MASK` on the
+  `generateContent` parts, text last) instead of the magenta marker overlay, so
+  only the white mask area changes. `GetProvider` reports `"gemini-mask"` for
+  this case; other Gemini models keep the marker overlay
+  (`GeminiModelSupportsMask` in [GeminiClient.cpp](Src/NanoBanana/GeminiClient.cpp)).
 - **Archicad 30 support**, alongside Archicad 27, 28 and 29 from the same
   `CMakeLists.txt`. No add-on source code needed changing: every Archicad API
   entry point, selector, struct field and GS/DG/IO symbol the add-on uses is
@@ -121,6 +142,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   with `DG::Browser::ExecuteJS` rather than picked up by the poll. Setting
   `BIMRENDER_SAVE_DIALOG=1` in the environment forces the DG dialog on macOS for
   testing, without a rebuild.
+
+### Removed
+- `gemini-2.5-flash-image` removed from the Gemini engine list; Google has
+  deprecated it and shuts it down on 2027-03-15. A previously saved
+  selection falls back to the default model (`LoadModel` in
+  [Settings.cpp](Src/NanoBanana/Settings.cpp)).
 
 ### Fixed
 - The Archicad 30 build could not compile its resources at all: `ResConv`
@@ -258,6 +285,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
   `buildTemplate()` are unchanged ([nanoBanana.html](RFIX/nanoBanana.html)).
 
 ### Changed
+- Build: `CMAKE_SUPPRESS_REGENERATION` removed from
+  [CMakeLists.txt](CMakeLists.txt) and the source globs use
+  `CONFIGURE_DEPENDS`, so a build re-runs CMake when `CMakeLists.txt` changes
+  or a source file is added or removed (Visual Studio solutions now include a
+  `ZERO_CHECK` project). Existing build folders need one manual configure to
+  pick this up.
 - Prompt tool buttons reordered to "🎛 Templates · ✨ Enhance · 🕘 History"
   ([nanoBanana.html](RFIX/nanoBanana.html)).
 - Misleading "not in 3D" guidance in the panel: the placeholder and status

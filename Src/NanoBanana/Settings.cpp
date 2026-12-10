@@ -15,7 +15,7 @@ namespace NanoBanana {
 //   v5: v4 + localUrl   (self-hosted SD WebUI / Forge)
 static const Int32  kPrefsVersion = 5;
 
-static const char*  kDefaultModel     = "gemini-3.1-flash-lite-image";
+static const char*  kDefaultModel     = "gemini-nano-banana-3";
 static const char*  kDefaultFluxUrl   = "https://api.bfl.ai";
 static const char*  kDefaultFluxModel = "flux-kontext-pro";
 static const char*  kDefaultLocalUrl  = "http://127.0.0.1:7860";
@@ -172,7 +172,11 @@ GS::UniString LoadModel ()
     GetPrefs (p);
     GS::UniString model (p.geminiModel, CC_UTF8);
     model.Trim ();
-    return model.IsEmpty () ? DefaultModel () : model;
+    // gemini-2.5-flash-image was removed from the list (Google shuts it down on
+    // 2027-03-15); a stored value falls back to the default model.
+    if (model.IsEmpty () || model == "gemini-2.5-flash-image")
+        return DefaultModel ();
+    return model;
 }
 
 GS::UniString LoadFluxKey ()

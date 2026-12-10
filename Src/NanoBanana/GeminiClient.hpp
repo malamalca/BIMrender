@@ -25,6 +25,12 @@ namespace NanoBanana {
 //                     working image (and original capture) so they can be referred
 //                     to by position in the prompt.
 //   promptHistory   - pipe-separated list of previous prompts, inlined as context.
+//   maskDataUrl     - optional region mask (white = edit, black = keep) as a PNG
+//                     data URL the same size as inputDataUrl. Only honoured by
+//                     models for which GeminiModelSupportsMask() is true; they get
+//                     a hard-mask edit (imageMetadata BASE_IMAGE / MASK) and the
+//                     original capture is not sent. Passing a mask to any other
+//                     model is an error (the page sends a marker overlay instead).
 //   outDataUrl      - on success, the produced image as a PNG data URL.
 //   errMsg          - human-readable error on failure.
 //
@@ -36,8 +42,13 @@ bool RenderImage (const GS::UniString& apiKey,
                   const GS::UniString& originalCapture,
                   const GS::Array<GS::UniString>& refImages,
                   const GS::UniString& promptHistory,
+                  const GS::UniString& maskDataUrl,
                   GS::UniString& outDataUrl,
                   GS::UniString& errMsg);
+
+// True when the Gemini image model accepts a binary edit mask (hard-mask
+// editing). As of Dec 2026 only gemini-nano-banana-3 does.
+bool GeminiModelSupportsMask (const GS::UniString& model);
 
 // Expands a brief instruction into a single detailed architectural-photography
 // prompt using a Gemini text model. Independent of the active render provider,

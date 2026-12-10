@@ -103,7 +103,6 @@ endif ()
 message (STATUS "APIDevKit build number: ${APIDEVKIT_BUILDNUMBER}")
 
 # General settings
-set (CMAKE_SUPPRESS_REGENERATION 1)
 set (CMAKE_CONFIGURATION_TYPES Debug;Release;RelWithDebInfo)
 if (WIN32)
 	if (${ARCHICAD_VERSION} LESS_EQUAL 28)
@@ -247,7 +246,10 @@ endif ()
 
 # AddOn
 
-file (GLOB AddOnHeaderFiles
+# CONFIGURE_DEPENDS: every build re-checks these globs (via ZERO_CHECK), so a
+# newly added or removed source file is picked up without re-running the CMake
+# configure step by hand in each build folder.
+file (GLOB AddOnHeaderFiles CONFIGURE_DEPENDS
 	${AddOnSourcesFolder}/*.h
 	${AddOnSourcesFolder}/*.hpp
 	${AddOnSourcesFolder}/*/*.h
@@ -255,7 +257,7 @@ file (GLOB AddOnHeaderFiles
 	${AddOnSourcesFolder}/*/*/*.h
 	${AddOnSourcesFolder}/*/*/*.hpp
 )
-file (GLOB AddOnSourceFiles
+file (GLOB AddOnSourceFiles CONFIGURE_DEPENDS
 	${AddOnSourcesFolder}/*.c
 	${AddOnSourcesFolder}/*.cpp
 	${AddOnSourcesFolder}/*/*.c
@@ -263,7 +265,7 @@ file (GLOB AddOnSourceFiles
 	${AddOnSourcesFolder}/*/*/*.c
 	${AddOnSourcesFolder}/*/*/*.cpp
 )
-file (GLOB AllCFiles
+file (GLOB AllCFiles CONFIGURE_DEPENDS
 	${AddOnSourcesFolder}/*.c
 	${AddOnSourcesFolder}/*/*.c
 	${AddOnSourcesFolder}/*/*/*.c
@@ -272,7 +274,7 @@ set_source_files_properties(${AllCFiles} PROPERTIES LANGUAGE CXX)
 # Objective-C++ sources are macOS-only (the native Save panel lives there); on
 # Windows the glob is simply empty, and listing it would make MSVC choke.
 if (NOT WIN32)
-	file (GLOB AddOnObjCSourceFiles
+	file (GLOB AddOnObjCSourceFiles CONFIGURE_DEPENDS
 		${AddOnSourcesFolder}/*.mm
 		${AddOnSourcesFolder}/*/*.mm
 		${AddOnSourcesFolder}/*/*/*.mm

@@ -14,6 +14,7 @@
 #include "Dialogs/dlgNanoBananaSettings.hpp"
 #include "NanoBanana/Capture3D.hpp"
 #include "NanoBanana/GeminiClient.hpp"
+#include "NanoBanana/LastPrompt.hpp"
 #include "NanoBanana/PlacePicture.hpp"
 #include "NanoBanana/SaveImageFile.hpp"
 #include "NanoBanana/FluxClient.hpp"
@@ -199,15 +200,23 @@ void NanoBananaPanel::RegisterJavaScriptObject ()
         return boolValue (configured);
     }));
 
-    // Which backend is active?  -> "gemini" | "flux" | "local"
+    // Which backend is active?  -> "gemini" | "gemini-mask" | "flux" | "local"
     // The page uses this to send the right region payload (marker vs. mask).
+    // "gemini-mask" is Gemini with a model that takes a hard edit mask
+    // (GeminiModelSupportsMask); plain "gemini" gets the marker overlay.
     jsACAPI->AddItem (new JS::Function ("GetProvider", [] (GS::Ref<JS::Base>) -> GS::Ref<JS::Base> {
         NanoBanana::Provider provider = NanoBanana::Provider::Gemini;
-        RunOnMainThread ([&] { provider = NanoBanana::LoadProvider (); });
+        GS::UniString geminiModel;
+        RunOnMainThread ([&] {
+            provider    = NanoBanana::LoadProvider ();
+            geminiModel = NanoBanana::LoadModel ();
+        });
         switch (provider) {
             case NanoBanana::Provider::Flux:  return new JS::Value (GS::UniString ("flux"));
             case NanoBanana::Provider::Local: return new JS::Value (GS::UniString ("local"));
-            default:                          return new JS::Value (GS::UniString ("gemini"));
+            default:
+                return new JS::Value (GS::UniString (NanoBanana::GeminiModelSupportsMask (geminiModel)
+                                                     ? "gemini-mask" : "gemini"));
         }
     }));
 
@@ -268,7 +277,7 @@ void NanoBananaPanel::RegisterJavaScriptObject ()
                 break;
             default:
                 ok = NanoBanana::RenderImage (geminiKey, geminiModel, prompt, dataUrl, originalCapture,
-                                              refs, promptHistory, outDataUrl, errMsg);
+                                              refs, promptHistory, mask, outDataUrl, errMsg);
                 break;
         }
 
@@ -375,6 +384,20 @@ void NanoBananaPanel::RegisterJavaScriptObject ()
         if (NanoBanana::EnhancePromptText (apiKey, GetStringParam (params), outText, errMsg))
             return new JS::Value (outText);
         return new JS::Value (GS::UniString ("ERROR: ") + errMsg);
+    }));
+
+    // Last prompt of the panel, persisted across projects and Archicad sessions.
+    // LoadLastPrompt -> stored text ("" when none); SaveLastPrompt(text) -> "true" | "false"
+    jsACAPI->AddItem (new JS::Function ("LoadLastPrompt", [] (GS::Ref<JS::Base>) -> GS::Ref<JS::Base> {
+        GS::UniString text;
+        RunOnMainThread ([&] { text = NanoBanana::LoadLastPrompt (); });
+        return new JS::Value (text);
+    }));
+    jsACAPI->AddItem (new JS::Function ("SaveLastPrompt", [] (GS::Ref<JS::Base> params) -> GS::Ref<JS::Base> {
+        const GS::UniString text = GetStringParam (params);
+        bool ok = false;
+        RunOnMainThread ([&] { ok = NanoBanana::SaveLastPrompt (text); });
+        return new JS::Value (GS::UniString (ok ? "true" : "false"));
     }));
 
     browser.RegisterAsynchJSObject (jsACAPI);

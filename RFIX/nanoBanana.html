@@ -934,6 +934,7 @@
         var prompt = promptEl.value.trim();
         if (!currentDataUrl) { setStatus("Capture a 3D view first.", true); return; }
         if (!prompt) { setStatus("Enter an instruction for the AI.", true); return; }
+        persistPrompt();                     // keep it even if the render fails or Archicad closes
 
         isRendering = true;
         overlay.style.display = "flex";
@@ -945,16 +946,17 @@
 
         // A marked region edits only that area.  The payload depends on the
         // active backend (we ask the host): Gemini gets the working image with
-        // the region painted on (it has no mask input); Local (SD WebUI) gets the
-        // CLEAN image plus a precise mask for true inpainting.
+        // the region painted on (most Gemini models have no mask input); Local
+        // (SD WebUI), Flux and "gemini-mask" (Nano Banana 3) get the CLEAN image
+        // plus a precise mask.
         var providerProm = (window.ARUTILS && ARUTILS.GetProvider)
             ? ARUTILS.GetProvider() : Promise.resolve("gemini");
         providerProm.then(function (prov) {
             if (regionActive && regionPolygon.length >= 3) {
                 buildRegionImages(currentDataUrl, function (imgs) {
                     lastRegionMask = imgs.mask;
-                    if (prov === "local" || prov === "flux")
-                        sendRender(prompt, currentDataUrl, "", imgs.mask);      // precise mask (inpaint / Flux Fill)
+                    if (prov === "local" || prov === "flux" || prov === "gemini-mask")
+                        sendRender(prompt, currentDataUrl, "", imgs.mask);      // precise mask (inpaint / Flux Fill / Nano Banana 3 hard mask)
                     else
                         sendRender(prompt + REGION_NOTE, imgs.marked, "", "");  // Gemini marker overlay
                 });
@@ -999,8 +1001,10 @@
                         history.splice(1, 1);
                     applyWorkingState();               // sets current, slider, buttons
                     saveBtn.disabled = false;
-                    promptEl.value = "";               // ready for the next instruction
+                    promptEl.value = prompt;           // keep the last prompt visible (persisted)
                     promptEl.focus();
+                    promptEl.select();                 // typing replaces it; arrows/End keep it to tweak
+                    persistPrompt();
                     setStatus("Edit " + iteration + " done. Type another instruction to refine, " +
                               "undo the last step, or drag the slider to compare.");
                 }).catch(function (err) {
@@ -1326,9 +1330,34 @@
         var frag = buildTemplate();
         var cur = promptEl.value.trim();
         promptEl.value = cur ? (cur + " " + frag) : frag;
+        persistPrompt();
         promptEl.focus();
         setStatus("Template inserted — edit freely, then press Send.");
     });
+
+    // ---- last prompt, kept by the host across projects and sessions ---
+    // Stored in a file in the Archicad preferences folder (SaveLastPrompt /
+    // LoadLastPrompt), not in localStorage, whose persistence the host browser
+    // does not guarantee.
+    var lastPromptTimer = null;
+    function persistPrompt() {
+        if (lastPromptTimer) { clearTimeout(lastPromptTimer); lastPromptTimer = null; }
+        if (!window.ARUTILS || !ARUTILS.SaveLastPrompt) return;
+        try {
+            var p = ARUTILS.SaveLastPrompt(promptEl.value);
+            if (p && p.catch) p.catch(function () { /* best effort */ });
+        } catch (e) { /* best effort */ }
+    }
+    promptEl.addEventListener('input', function () {   // typing: save after a short pause
+        if (lastPromptTimer) clearTimeout(lastPromptTimer);
+        lastPromptTimer = setTimeout(persistPrompt, 600);
+    });
+    function restoreLastPrompt() {
+        if (!window.ARUTILS || !ARUTILS.LoadLastPrompt) return;
+        ARUTILS.LoadLastPrompt().then(function (text) {
+            if (typeof text === "string" && text && !promptEl.value) promptEl.value = text;
+        }).catch(function () { /* nothing stored / unavailable */ });
+    }
 
     // ---- E2: prompt history (persistent reuse list) -------------------
     // Distinct from `promptHistory` (the AI-context list cleared on undo/reset):
@@ -1372,6 +1401,7 @@
             item.title = text;
             item.addEventListener('click', function () {
                 promptEl.value = text;
+                persistPrompt();
                 promptEl.focus();
                 openExclusive(histPanel, histToggle, tmplPanel, tmplToggle); // close after pick
                 setStatus("Prompt loaded from history.");
@@ -1411,6 +1441,7 @@
                 return;
             }
             promptEl.value = (result || "").trim();
+            persistPrompt();
             promptEl.focus();
             setStatus("Prompt enhanced — review it, then press Send.");
         }).catch(function (err) {
@@ -1420,6 +1451,7 @@
     });
 
     loadUsedPrompts();
+    restoreLastPrompt();
     refreshProvider();
     refreshThreeD();
 })();

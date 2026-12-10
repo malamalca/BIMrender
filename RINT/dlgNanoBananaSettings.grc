@@ -13,10 +13,13 @@
 /* [  2] btnOk        */ Button        295   418    65   24    LargePlain  "OK"
 /* [  3] btnCancel    */ Button        365   418    65   24    LargePlain  "Cancel"
 /* [  4] lblInfo      */ LeftText       10    10   420   44    LargePlain  vTop  "Choose where images are generated. Gemini needs a billing-enabled Google API key (aistudio.google.com). Flux uses Black Forest Labs (api.bfl.ai). Local uses a self-hosted SD WebUI / Forge (img2img)."
-/* [  5] popModel     */ PopupControl   10   154   420   22    80   4
+/* popModel entries: ordered by price per 1K output image, cheapest first (Gemini API paid tier, Dec 2026).
+   The first entry is also the dialog fallback, so keep it equal to kDefaultModel in Settings.cpp. */
+/* [  5] popModel     */ PopupControl   10   154   420   22    80   5
+                                            NoIcon  "gemini-nano-banana-3"
                                             NoIcon  "gemini-3.1-flash-lite-image"
+                                            NoIcon  "gemini-nano-banana-2.1"
                                             NoIcon  "gemini-3.1-flash-image"
-                                            NoIcon  "gemini-2.5-flash-image"
                                             NoIcon  "gemini-3-pro-image"
 /* [  6] lblApiKey    */ LeftText       10    90   200   16    LargePlain  vCenter  "API key:"
 /* [  7] lblModel     */ LeftText       10   136   200   16    LargePlain  vCenter  "Gemini engine:"
