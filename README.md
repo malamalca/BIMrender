@@ -5,7 +5,8 @@ an image model, with optional region (marquee) edits.
 
 Backends:
 - **Google Gemini** (`generateContent`) — multi-image; supports reference
-  "attachment" images; soft region marker.
+  "attachment" images; soft region marker, or a hard region mask with
+  `gemini-nano-banana-3` (the default model).
 - **Flux** (Black Forest Labs) — Kontext for whole-image edits, **Fill** endpoint
   for precise masked region edits.
 - **Local** — self-hosted SD WebUI (AUTOMATIC1111 / Forge) `img2img` / inpaint.
@@ -32,4 +33,5 @@ instead of the one in the DevKit — see that README before upgrading the DevKit
 
 See [Docs/NanoBanana-Upload-Processing.md](Docs/NanoBanana-Upload-Processing.md)
 for how the pipeline works, [Docs/Local-A1111-Setup.md](Docs/Local-A1111-Setup.md)
-for the local server, and [Docs/ideas.md](Docs/ideas.md) for the backlog.
+for the local server, [Docs/Region-Edits.md](Docs/Region-Edits.md) for region
+edits and prompting, and [Docs/my-ideas.md](Docs/my-ideas.md) for the backlog.

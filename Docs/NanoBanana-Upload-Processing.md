@@ -20,6 +20,8 @@ palette/dialog split see the source under `Src/Palettes`, `Src/Dialogs`, and
 | Flux client | [`Src/NanoBanana/FluxClient.cpp`](../Src/NanoBanana/FluxClient.cpp) | Black Forest Labs FLUX.1 Kontext. Async submit → poll → download. |
 | Local client | [`Src/NanoBanana/WebUIClient.cpp`](../Src/NanoBanana/WebUIClient.cpp) | Self-hosted SD WebUI (AUTOMATIC1111 / Forge) `img2img`. Single synchronous call. |
 | Settings | [`Src/NanoBanana/Settings.cpp`](../Src/NanoBanana/Settings.cpp) | Provider choice, API keys, model, server URL. Persisted via `ACAPI_SetPreferences`. |
+| Last prompt | [`Src/NanoBanana/LastPrompt.cpp`](../Src/NanoBanana/LastPrompt.cpp) | Keeps the prompt box text in `<Archicad preferences folder>/BIMrender/lastPrompt.txt`. |
+| Save / Place | [`Src/NanoBanana/SaveImageFile.cpp`](../Src/NanoBanana/SaveImageFile.cpp), [`Src/NanoBanana/PlacePicture.cpp`](../Src/NanoBanana/PlacePicture.cpp) | Writes a result to a file; places it as a figure in the active 2D window. |
 | Base64 | [`Src/NanoBanana/Base64.cpp`](../Src/NanoBanana/Base64.cpp) | RFC 4648 encode/decode for the data-URL ↔ raw-bytes conversions. |
 
 ---
@@ -38,7 +40,11 @@ JS object named `ARUTILS`, registered by `RegisterJavaScriptObject()` via
 | `HasApiKey()` | page → AC | Is the active provider configured? (`IsConfigured()`) |
 | `OpenSettings()` | page → AC | Open the settings dialog; returns whether configured afterward. |
 | `Render(args)` | page → AC | Send the image(s) + prompt to the active provider; resolve with the result data URL or `"ERROR: …"`. |
-| `GetProvider()` | page → AC | Active backend (`"gemini" \| "flux" \| "local"`); the page uses it to choose the region-edit payload. |
+| `GetProvider()` | page → AC | Active backend (`"gemini" \| "gemini-mask" \| "flux" \| "local"`); the page uses it to choose the region-edit payload. `"gemini-mask"` is Gemini with a model that takes a hard edit mask (`GeminiModelSupportsMask`, today only `gemini-nano-banana-3`). |
+| `GetAsyncResult()` | page → AC | Poll the pending deferred task (capture / load / save / place / settings): `"PENDING"`, the task's result, or `""` when none is active. |
+| `EnhancePrompt(text)` | page → AC | Expand a brief instruction into a detailed prompt with a Gemini text model (needs the Gemini key, whatever the active provider). |
+| `LoadLastPrompt()` / `SaveLastPrompt(text)` | page → AC | Restore / store the prompt box text across projects and Archicad sessions (see §8). |
+| `CanPlaceImage()` / `PlaceImage(dataUrl)` | page → AC | Can the active window hold a figure? / Start placing the result as a figure there; the page polls `GetAsyncResult` for `"PLACED:<window title>"`. |
 | `SaveImage(dataUrl)` | page → AC | Start saving the last render; the host opens its native Save dialog from the event loop and the page polls `GetAsyncResult` for `"SAVED:<path>"` / `"CANCELLED"`. |
 
 > **Threading note.** The `Render` bridge call ties up the UI thread while the
@@ -106,7 +112,7 @@ args = [ prompt, workingImage, originalCapture, promptHistory, mask, ...attachme
 | 1 | `workingImage` | current image being edited (the capture, then each edit's output) | PNG data URL | always |
 | 2 | `originalCapture` | the first, full-quality 3D capture, used as a detail/quality reference | **PNG** data URL | only after the first edit (`iteration > 0`); `""` on the first edit, and `""` for region edits |
 | 3 | `promptHistory` | previous prompts, `"\|"`-joined, inlined as context | text | when history exists |
-| 4 | `mask` | region mask (white = edit area on black) | PNG data URL | only for a **Local** region edit; `""` otherwise |
+| 4 | `mask` | region mask (white = edit area on black) | PNG data URL | only for a region edit on **Flux**, **Local** or **Gemini Nano Banana 3** (`"gemini-mask"`); `""` otherwise |
 | 5+ | `attachments` | user-uploaded reference images | **JPEG** data URLs (q0.9) | when present (Gemini only) |
 
 ### Attachment handling
@@ -156,13 +162,14 @@ the APIs differ in how they accept a region:
 
 | Backend | What's sent for a region edit | Region precision |
 |---------|-------------------------------|------------------|
-| **Gemini** | the **marker-composited** working image + a `REGION_NOTE` telling the model to edit only inside the magenta outline (Gemini has no mask input) | soft / approximate |
+| **Gemini** | the **marker-composited** working image + a `REGION_NOTE` telling the model to edit only inside the magenta outline (these models have no mask input) | soft / approximate |
+| **Gemini – Nano Banana 3** (`"gemini-mask"`) | the **clean** working image + the **mask** (slot 4) → `generateContent` with `imageMetadata` `BASE_IMAGE` / `MASK` | hard; outside strongly preserved |
 | **Flux** | the **clean** working image + the **mask** (slot 4) → **FLUX.1 Fill** endpoint | pixel-exact |
 | **Local (SD WebUI)** | the **clean** working image + the **mask** (slot 4) → `img2img` **inpaint** | pixel-exact |
 
-> **Reference-material limitation.** Attachments are sent to **Gemini only**, so
-> *"change the material in the marked area to attachment 3"* resolves on Gemini
-> (multi-image), but **not** on Flux/Local — their mask APIs have no
+> **Reference-material limitation.** Attachments are sent to **Gemini only**
+> (Nano Banana 3 mask edits included), so *"change the material in the marked
+> area to attachment 3"* resolves on Gemini (multi-image), but **not** on Flux/Local — their mask APIs have no
 > reference-image input (that needs IP-Adapter/ControlNet). Flux and Local do
 > precise **text-driven** region edits.
 
@@ -196,11 +203,12 @@ sequenceDiagram
     participant Gem as GeminiClient
     participant API as Gemini API
     Page->>Panel: ARUTILS.Render(args)
-    Panel->>Gem: RenderImage(key, prompt, working, original, refs, history)
+    Panel->>Gem: RenderImage(key, model, prompt, working, original, refs, history, mask)
     Gem->>Gem: build JSON: contents[].parts[] = [text, inlineData(working), inlineData(original?), inlineData(ref)…]
+    Note over Gem: mask edit: [inlineData(working, BASE_IMAGE), inlineData(mask, MASK), inlineData(ref)…, text]
     Gem->>API: POST …:generateContent  (header x-goog-api-key)
     API-->>Gem: candidates[0].content.parts[].inlineData.data (base64)
-    Gem-->>Panel: data:image/png;base64,… (or error)
+    Gem-->>Panel: data:image/png#59;base64,… (or error)
     Panel-->>Page: resolve Promise
 ```
 
@@ -213,6 +221,18 @@ sequenceDiagram
 - **Prompt:** user instruction, plus a note about the original-capture
   reference, plus the "attachment 1..N" numbering note, plus fixed quality rules
   (`kDefaultBaseRules`) appended last so the model weights them most.
+- **Mask edit (Nano Banana 3):** when a mask is supplied (slot 4) and the model
+  is `gemini-nano-banana-3`, the parts are the working image tagged
+  `imageMetadata.referenceType: "BASE_IMAGE"`, the mask tagged `"MASK"`, the
+  attachments (untagged), and the text **last**. The original capture is not
+  sent, and `kMaskEditRules` replaces `kDefaultBaseRules`. A mask sent with any
+  other Gemini model is rejected with an error. See
+  [Region-Edits.md](Region-Edits.md#gemini-nano-banana-3--hard-mask).
+- **Models:** chosen in the settings dialog — `gemini-nano-banana-3` (default),
+  `gemini-3.1-flash-lite-image`, `gemini-nano-banana-2.1`,
+  `gemini-3.1-flash-image`, `gemini-3-pro-image`. A stored
+  `gemini-2.5-flash-image` (removed; Google shuts it down on 2027-03-15) falls
+  back to the default.
 - **Response:** the first `inlineData.data` found in `candidates[0]` is the
   result. The code wraps it as `data:image/png;base64,…`.
   > Note: the response's real `mimeType` is ignored and the wrapper is
@@ -241,7 +261,7 @@ sequenceDiagram
     Note over Flux: status == "Ready"
     Flux->>CDN: GET result.sample (binary PNG)
     CDN-->>Flux: image bytes
-    Flux-->>Panel: data:image/png;base64,… (or error)
+    Flux-->>Panel: data:image/png#59;base64,… (or error)
 ```
 
 - **Submit:** `POST {baseUrl}/v1/{model}` with `{ prompt, input_image, output_format:"png" }`.
@@ -275,10 +295,10 @@ sequenceDiagram
     participant Web as WebUIClient
     participant API as SD WebUI (/sdapi)
     Panel->>Web: WebUIRenderImage(baseUrl, prompt, working, mask, history)
-    Web->>Web: read PNG width/height; build JSON {init_images, prompt, denoising_strength, steps, width, height, [mask, inpaint_*]}
+    Web->>Web: read PNG width/height, then build JSON {init_images, prompt, denoising_strength, steps, width, height, [mask, inpaint_*]}
     Web->>API: POST {baseUrl}/sdapi/v1/img2img  (optional Basic auth)
     API-->>Web: { images: ["<base64 PNG>"] }
-    Web-->>Panel: data:image/png;base64,… (or error)
+    Web-->>Panel: data:image/png#59;base64,… (or error)
 ```
 
 - **Endpoint:** `POST {baseUrl}/sdapi/v1/img2img`; default base
@@ -315,7 +335,15 @@ with `"ERROR: "`. In `doRender().then(...)` the page:
 1. On error → shows the message in the status line and re-enables Send.
 2. On success → records the prompt in history, pushes the result onto the edit
    stack (bounded by `maxHistory`), updates the before/after compare slider,
-   enables **Save**, and clears the prompt for the next instruction.
+   enables **Save**, and leaves the prompt in the box, selected, so typing
+   replaces it and the arrow keys keep it for tweaking.
+
+**The last prompt is kept.** The page stores the prompt box text through
+`ARUTILS.SaveLastPrompt` on Send, after a render, when a template, history entry
+or enhanced prompt is put in the box, and 600 ms after typing stops. When the
+panel opens, `LoadLastPrompt` restores it into an empty box. It lives in
+`<Archicad preferences folder>/BIMrender/lastPrompt.txt` (UTF-8, read back only
+up to 64 KB), not in the add-on preferences, which are stored in the project.
 
 **Save as…** (`ARUTILS.SaveImage`) decodes the data URL and writes the bytes to
 a file the user picks in the host's native Save dialog, with the extension taken

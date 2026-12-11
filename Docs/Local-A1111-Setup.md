@@ -164,7 +164,7 @@ result quality and style come from the **checkpoint you have loaded**.
 The Local provider is the **precise** one for region edits. Use **"▱ Mark
 region"** to draw a polygon, then describe the change (e.g. *"put a sofa here"*,
 *"change this wall to exposed brick"*). NanoBanana then calls `img2img` in
-**inpaint** mode (mask + `inpaint_full_res`, denoising 0.75) so only the marked
+**inpaint** mode (mask + `inpaint_full_res`, denoising 0.6) so only the marked
 pixels change.
 
 - For the cleanest masked results, load an **inpainting-capable checkpoint**

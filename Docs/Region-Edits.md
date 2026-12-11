@@ -52,8 +52,8 @@ image plus the mask. `GeminiClient` builds the parts as: base image
 
 ## Gemini — visual-marker prompting
 
-The `generateContent` API has no mask input, so the marquee is burned into the
-image as a magenta outline and the model is *told* to stay inside it.
+These Gemini models have no mask input (all but `gemini-nano-banana-3`), so the
+marquee is burned into the image as a magenta outline and the model is *told* to stay inside it.
 
 What the add-on sends (see `doRender()`):
 
@@ -85,15 +85,17 @@ marker" clause — is the recommended pattern for Gemini image editing.
   the outline.
 - **Don't restate the region mechanics** — `REGION_NOTE` already does it;
   duplicating it dilutes the instruction.
-- **Attachments work here.** *"Change the material in the marked area to
-  attachment 3"* resolves on Gemini (multi-image), but not on Flux/Local.
+- **Attachments work here** (and with Nano Banana 3 mask edits). *"Change the
+  material in the marked area to attachment 3"* resolves on Gemini
+  (multi-image), but not on Flux/Local.
 
 **Precision caveat:** Gemini regenerates the entire frame at ~1 MP, so pixels
 outside the marquee drift slightly. For pixel-exact edges the standard trick is
 **client-side compositing** — after the render, paste the output back into the
 original only where the mask is white. The page already keeps `lastRegionMask`
 for the precise backends, so a canvas composite in the render callback would
-give Gemini hard edges at zero API cost.
+give Gemini hard edges at zero API cost. With `gemini-nano-banana-3` selected,
+the hard mask above already does this on the API side.
 
 ---
 
@@ -160,5 +162,8 @@ repaint), `inpainting_fill: 1`, `inpaint_full_res: true`
 
 - **Gemini:** describe **what** *and* imply **where** (the marker guides it);
   attachments allowed; edges are soft.
+- **Gemini Nano Banana 3:** describe **only what** goes in the mask; **where**
+  is enforced by the mask; attachments allowed; include shadows/reflections in
+  the region if they should change.
 - **Flux / Local:** describe **only what** goes in the mask; **where** is exact;
   no attachments; text-only.
